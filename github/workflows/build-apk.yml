@@ -1,0 +1,49 @@
+name: Build Auralis Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip Auralis project
+        run: |
+          unzip -o auralis-android-minsdk23.zip
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          android.enableJetifier=true
+          org.gradle.jvmargs=-Xmx3584m -XX:MaxMetaspaceSize=768m
+          kotlin.daemon.jvmargs=-Xmx2048m
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android 34 SDK (uses preinstalled SDK)
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
+          "$SDK_BIN" "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK (minSdk 23 / Vivo V5)
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auralis-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
