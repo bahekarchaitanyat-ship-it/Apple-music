@@ -1,4 +1,4 @@
-name: Build Pure Audio Release APK
+name: Build & Test Pure Audio APK
 
 on:
   push:
@@ -47,3 +47,59 @@ jobs:
           name: pure-audio-apk
           path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+  emulator-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip Auralis project
+        run: |
+          unzip -o auralis-android-minsdk23.zip
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          android.enableJetifier=true
+          org.gradle.jvmargs=-Xmx3584m -XX:MaxMetaspaceSize=768m
+          kotlin.daemon.jvmargs=-Xmx2048m
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Enable KVM for fast emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Run Headless Emulator Smoke Tests & Capture Screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-accel
+          script: |
+            gradle assembleDebug assembleDebugAndroidTest --no-daemon
+            adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class com.auralis.player.PureAudioSmokeTest com.auralis.player.test/androidx.test.runner.AndroidJUnitRunner
+            mkdir -p screenshots
+            adb pull /sdcard/Android/data/com.auralis.player/files/screenshots/. screenshots/ || true
+
+      - name: Upload Emulator Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
