@@ -68,27 +68,39 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Install Android 34 SDK (uses preinstalled SDK)
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
+          "$SDK_BIN" "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug & Test APKs before booting emulator
+        run: gradle assembleDebug assembleDebugAndroidTest --no-daemon
+
       - name: Enable KVM for fast emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
       - name: Run Headless Emulator Smoke Tests & Capture Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
-          target: google_apis
+          api-level: 29
+          target: default
           arch: x86_64
           profile: pixel_6
+          ram-size: 2048M
+          cores: 2
+          emulator-boot-timeout: 600
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-accel
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu swiftshader_indirect -noaudio -camera-back none -camera-front none
           script: |
-            gradle assembleDebug assembleDebugAndroidTest --no-daemon
+            adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 2; done'
             adb install -r -g app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -e class com.auralis.player.PureAudioSmokeTest com.auralis.player.test/androidx.test.runner.AndroidJUnitRunner
